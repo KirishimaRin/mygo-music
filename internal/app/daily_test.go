@@ -30,16 +30,16 @@ func TestFeatureCardOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route != (route{page: pageSection, src: "fake", query: "0"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageSection, src: "fake", query: "0"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 	if _, ok := tt.Find("三"); !ok {
 		t.Error("its page doesn't list the songs")
 	}
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
-	if a.route.page != pageHome {
-		t.Errorf("back went to %+v", a.route)
+	if a.route.Peek().page != pageHome {
+		t.Errorf("back went to %+v", a.route.Peek())
 	}
 
 	a = featureApp("more")
@@ -48,8 +48,8 @@ func TestFeatureCardOpens(t *testing.T) {
 	if err := tt.Click("For You"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pageBrowse, src: "fake", id: "more"}) {
-		t.Errorf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageBrowse, src: "fake", id: "more"}) {
+		t.Errorf("opened %+v", a.route.Peek())
 	}
 }
 
@@ -63,8 +63,8 @@ func TestFeatureCardPlays(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if cur := a.pl.Current(); cur == nil || cur.ID != "1" || len(a.pl.Queue()) != 3 || a.route.page != pageHome {
-		t.Fatalf("playing %+v of %d on %+v", cur, len(a.pl.Queue()), a.route)
+	if cur := a.pl.Current(); cur == nil || cur.ID != "1" || len(a.pl.Queue()) != 3 || a.route.Peek().page != pageHome {
+		t.Fatalf("playing %+v of %d on %+v", cur, len(a.pl.Queue()), a.route.Peek())
 	}
 	// Under the pointer, it pauses what plays.
 	if err := tt.Click("Pause"); err != nil {
@@ -155,14 +155,14 @@ func dailyHome() (*music.Browse, error) {
 // has loaded, loading it, and the page plays them all once it comes.
 func TestSidebarOpensSectionBeforeHome(t *testing.T) {
 	a, ch, asked := sectionNavApp(dailyHome)
-	a.route = route{page: pageLiked, src: "fake"}
+	a.route.Set(route{page: pageLiked, src: "fake"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("Daily Songs"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pageSection, src: "fake", section: "daily"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageSection, src: "fake", section: "daily"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 	tt.Frame()
 	if tt.HasText("This page is gone") {
@@ -202,7 +202,7 @@ func TestSectionEntrySelectedFromEither(t *testing.T) {
 	tt.Frame()
 	items := a.sidebarItems()
 	if !a.navSelected(items[1].route) || a.navSelected(items[0].route) {
-		t.Fatalf("on %+v, the section's entry selected %v, Home's %v", a.route, a.navSelected(items[1].route), a.navSelected(items[0].route))
+		t.Fatalf("on %+v, the section's entry selected %v, Home's %v", a.route.Peek(), a.navSelected(items[1].route), a.navSelected(items[0].route))
 	}
 	if err := tt.Click("Daily Songs"); err != nil {
 		t.Fatal(err)

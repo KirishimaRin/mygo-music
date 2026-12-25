@@ -52,6 +52,10 @@ type Player struct {
 	// plays changed.
 	Changed func()
 
+	// OnState, if set, hears any change to the player's observable state,
+	// including queue, lyrics, shuffle, repeat, radio and pending seeks.
+	OnState func()
+
 	queue   []music.Track
 	order   []int // the queue's indices in play order: shuffled or not
 	at      int   // where in order the current track is, -1 for none
@@ -89,6 +93,7 @@ type Player struct {
 	seeking bool
 	seekTo  time.Duration
 	seekGen int
+	posGen  int // incremented on every explicit seek or position jump
 
 	// remote is set while the current track is a PlaybackRemote source's,
 	// which plays it elsewhere: see remote.go.
@@ -141,11 +146,19 @@ func New(post func(func())) *Player {
 	return p
 }
 
+// stateChanged notifies OnState of any observable player state change.
+func (p *Player) stateChanged() {
+	if p.OnState != nil {
+		p.OnState()
+	}
+}
+
 // sync shows the system, and Changed, where playback is.
 func (p *Player) sync() {
 	if p.Changed != nil {
 		defer p.Changed()
 	}
+	defer p.stateChanged()
 	if p.track == nil {
 		mygo.NowPlaying.Clear()
 		return
@@ -183,6 +196,7 @@ func (p *Player) ended() {
 		p.recorded = ""
 		p.record()
 		p.listen()
+		p.stateChanged()
 		return
 	}
 	if p.at+1 >= len(p.order) && p.feed != nil {
@@ -257,6 +271,7 @@ func (p *Player) AttachRadio(name string, feed func(got func([]music.Track))) {
 	p.endRadio()
 	p.radio, p.feed = name, feed
 	p.refill()
+	p.stateChanged()
 }
 
 // EndRadio stops the radio playing: the song playing plays on, but the
@@ -281,7 +296,9 @@ func (p *Player) EndRadio() {
 		// At its end, waiting for more: nothing plays on.
 		p.playing = false
 		p.sync()
+		return
 	}
+	p.stateChanged()
 }
 
 func (p *Player) endRadio() {
@@ -323,6 +340,7 @@ func (p *Player) refill() {
 func (p *Player) awaitFeed() {
 	p.awaiting = true
 	p.refill()
+	p.stateChanged()
 }
 
 // appendTracks adds tracks to the end of the queue, but those in it.
@@ -339,6 +357,7 @@ func (p *Player) appendTracks(tracks []music.Track) {
 			p.queue = append(p.queue, t)
 		}
 	}
+	p.stateChanged()
 }
 
 // shuffleOrder puts the order in a random one with first at its head, or
@@ -355,6 +374,7 @@ func (p *Player) shuffleOrder(first int) {
 func (p *Player) ToggleShuffle() {
 	p.shuffle = !p.shuffle
 	if len(p.order) == 0 {
+		p.stateChanged()
 		return
 	}
 	cur := p.order[max(p.at, 0)]
@@ -367,9 +387,13 @@ func (p *Player) ToggleShuffle() {
 		}
 		p.at = cur
 	}
+	p.stateChanged()
 }
 
-func (p *Player) CycleRepeat() { p.repeat = (p.repeat + 1) % 3 }
+func (p *Player) CycleRepeat() {
+	p.repeat = (p.repeat + 1) % 3
+	p.stateChanged()
+}
 
 // Current returns the track playing or loading, or nil.
 func (p *Player) Current() *music.Track { return p.track }
@@ -511,17 +535,22 @@ func (p *Player) TogglePlay() {
 // two it sends the system.
 const seekGap = 30 * time.Millisecond
 
+// SeekRev increments whenever playback position explicitly jumps (Seek/Hold).
+func (p *Player) SeekRev() int { return p.posGen }
+
 // Seek moves to t. Playing, it pauses and plays again around the jump,
 // which the audio player fades over a few milliseconds, rather than
 // cutting from one sound to the other with a click.
 func (p *Player) Seek(t time.Duration) {
 	p.jumped(t)
+	p.posGen++
 	if p.remote != nil && p.remote.started {
 		p.remoteSeek(t)
 		return
 	}
 	if p.out == nil {
 		p.pending = t
+		p.stateChanged()
 		return
 	}
 	out := p.out
@@ -704,6 +733,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	p.recorded = ""
 	p.announce(&t, nil)
 	p.refill()
+	p.stateChanged()
 
 	p.loadCover(gen, &t)
 	p.loadLyrics(gen, src, t)
@@ -796,6 +826,7 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 			if gen == p.gen {
 				p.lyrics = lines
 				p.lyricsLoaded = true
+				p.stateChanged()
 			}
 		})
 	}()

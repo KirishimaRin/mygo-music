@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -84,7 +85,7 @@ func (a *app) playStation(lib *library, st *music.Station) {
 		return
 	}
 	name := radioName(lib.id, st)
-	if a.radioStarting == name {
+	if a.radioStarting.Peek() == name {
 		return
 	}
 	if a.pl.Radio() == name {
@@ -93,7 +94,7 @@ func (a *app) playStation(lib *library, st *music.Station) {
 		}
 		return
 	}
-	a.radioStarting = name
+	a.radioStarting.Set(name)
 	if a.radioPending[name] {
 		return
 	}
@@ -104,12 +105,12 @@ func (a *app) playStation(lib *library, st *music.Station) {
 	feed := a.radioFeed(name)
 	feed(func(tracks []music.Track) {
 		delete(a.radioPending, name)
-		if a.radioStarting != name {
+		if a.radioStarting.Peek() != name {
 			return
 		}
-		a.radioStarting = ""
+		a.radioStarting.Set("")
 		if len(tracks) == 0 {
-			a.toast = T("This station can't play right now. Try again later.")
+			a.toast.Set(T("This station can't play right now. Try again later."))
 			return
 		}
 		a.pl.PlayRadio(name, tracks, feed)
@@ -123,7 +124,7 @@ func (a *app) exitRadio() {
 		return
 	}
 	a.pl.EndRadio()
-	a.toast = Tf("Left %s", radioLabel(name))
+	a.toast.Set(Tf("Left %s", radioLabel(name)))
 }
 
 // loadStations loads a source's stations, once.
@@ -132,58 +133,67 @@ func (a *app) loadStations(lib *library) {
 		return
 	}
 	lib.stationsBusy, lib.stationsErr = true, ""
+	bump(lib.pageRev)
 	go func() {
 		stations, err := lib.src.Stations()
 		a.post(func() {
 			lib.stationsBusy = false
 			if err != nil {
 				lib.stationsErr = a.problem(lib, err, T("Couldn't load the stations"))
+				bump(lib.pageRev)
 				return
 			}
 			lib.stations, lib.stationsOnce = stations, true
+			bump(lib.pageRev)
 		})
 	}()
 }
 
 // stationsPage is what a station of this source plays, large, over its cover's
 // colors, with its controls, or how to start one, and the source's stations.
-func (a *app) stationsPage(c *ui.Context) {
+func (a *app) stationsPage() {
 	lib := a.library
-	if !lib.stationsOnce && !lib.stationsBusy {
-		a.centered(c, lib.stationsErr, func() { a.loadStations(lib) })
-		return
-	}
-	top, bottom := a.insets(c)
-	ui.Scroll(c.Key(a.route)).TrackScroll(&a.pageScroll).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
-		a.startMark(c)
-		defer a.endMark(c)
-		switched, cards, banners := stationGroups(lib.stations)
-		ui.Row(c).AlignItems(ui.End).Children(func() {
-			ui.Box(c).Grow(1).Shrink(1).MinWidth(0).Children(func() { a.heading(c, a.builtinTitle("stations"), T("Music without end")) })
-			if len(switched) > 1 {
-				a.stationSwitch(c, lib, switched)
+	ui.Dynamic(func() {
+		lib.pageRev.Get()
+		if !lib.stationsOnce && !lib.stationsBusy {
+			a.centered(lib.stationsErr, func() { a.loadStations(lib) })
+			return
+		}
+		top, bottom := a.insets()
+		ui.ScrollView().Key(a.route.Peek()).TrackScroll(a.pageScroll).Style(
+			s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+48, pagePad),
+		).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
+			switched, cards, banners := stationGroups(lib.stations)
+			ui.Row().Style(s.Align(s.End)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() { a.heading(a.builtinTitle("stations"), T("Music without end")) })
+				if len(switched) > 1 {
+					a.stationSwitch(lib, switched)
+				}
+			})
+			if !lib.stationsOnce {
+				a.playlistCardsSkeleton(a.pageShimmer(), a.columnsPeek(156), 156, false)
+				return
 			}
-		})
-		if !lib.stationsOnce {
-			a.playlistCardsSkeleton(c, a.pageShimmer(c), a.columns(c, 156), 156, false)
-			return
-		}
-		if len(lib.stations) == 0 {
-			a.empty(c, T("No stations yet"))
-			return
-		}
-		a.radioCard(c, lib)
-		for _, st := range banners {
-			a.stationBanner(c.Key("banner-"+st.ID), lib, st)
-		}
-		if len(cards) == 0 {
-			return
-		}
-		a.section(c, T("Stations"))
-		ui.Grid(c).Columns(a.columns(c, 156)).GapX(20).GapY(28).Children(func() {
-			for _, st := range cards {
-				a.stationCard(c.Key(st.ID), st)
+			if len(lib.stations) == 0 {
+				a.empty(T("No stations yet"))
+				return
 			}
+			a.radioCard(lib)
+			for _, st := range banners {
+				a.stationBanner(lib, st)
+			}
+			if len(cards) == 0 {
+				return
+			}
+			a.section(T("Stations"))
+			ui.Box().Style(
+				s.Dynamic(func() s.Attr { return s.Columns(s.Repeat(a.columns(156), s.Fr(1))) }),
+				s.GapX(20), s.GapY(28),
+			).Children(func() {
+				for _, st := range cards {
+					a.stationCard(st)
+				}
+			})
 		})
 	})
 }
@@ -209,13 +219,13 @@ func stationGroups(stations []music.Station) (switched, cards, banners []*music.
 	return switched, nil, banners
 }
 
-// chosenStation is what the radio's card starts: the way its switch has
+// chosenStationAt is what the radio's card starts: the way its switch has
 // chosen, or the first station not standalone without one.
-func (a *app) chosenStation(lib *library) *music.Station {
+func (a *app) chosenStationAt(lib *library, at int) *music.Station {
 	switched, cards, _ := stationGroups(lib.stations)
 	switch {
 	case len(switched) > 0:
-		return switched[min(a.stationAt, len(switched)-1)]
+		return switched[min(at, len(switched)-1)]
 	case len(cards) > 0:
 		return cards[0]
 	}
@@ -224,176 +234,248 @@ func (a *app) chosenStation(lib *library) *music.Station {
 
 // stationSwitch chooses among a few stations. It shows the one playing, and
 // playing one, choosing another changes to it at once.
-func (a *app) stationSwitch(c *ui.Context, lib *library, stations []*music.Station) {
-	src, playing, _ := radioParts(a.pl.Radio())
+func (a *app) stationSwitch(lib *library, stations []*music.Station) {
 	labels := make([]string, len(stations))
 	for i, st := range stations {
 		labels[i] = st.Name
-		if src == lib.id && st.ID == playing {
-			a.stationAt = i
-		}
 	}
-	a.stationAt = min(a.stationAt, len(labels)-1)
-	at := a.stationAt
-	ui.Box(c).Margin(0, 0, 22, 0).Children(func() {
-		if segmented(c.Key("station"), &at, labels...) {
-			a.stationAt = at
-			if src == lib.id {
-				a.playStation(lib, stations[at])
+	at := ui.NewSignal(min(a.stationAt.Peek(), len(labels)-1))
+	ui.Watch(a.ps.radio.Get, func(radio, _ string) {
+		src, playing, _ := radioParts(radio)
+		if src == lib.id {
+			for i, st := range stations {
+				if st.ID == playing {
+					at.Set(i)
+					a.stationAt.Set(i)
+					break
+				}
 			}
 		}
+	})
+	ui.Box().Style(s.Margin(0, 0, 22, 0)).Children(func() {
+		segmented(at, func(v int) {
+			a.stationAt.Set(v)
+			src, _, _ := radioParts(a.pl.Radio())
+			if src == lib.id {
+				a.playStation(lib, stations[v])
+			}
+		}, labels...)
 	})
 }
 
 // stationCard is a station's cover over its name: a click plays it.
-func (a *app) stationCard(c *ui.Context, st *music.Station) {
+func (a *app) stationCard(st *music.Station) {
 	lib := a.library
-	if a.coverCardWith(c, st.Name, st.ImageURL, iconRadio, st.Description, func() { a.playStation(lib, st) }) {
-		a.playStation(lib, st)
-	}
+	stCopy := *st
+	play := func() { a.playStation(lib, &stCopy) }
+	a.coverCardWith(st.Name, st.ImageURL, iconRadio, st.Description, play, play).Key(st.ID)
 }
 
 // stationBanner is a standalone station the width of the page, under its name
 // when it has a headline of its own: its icon or picture, what it is, and what
 // starts it, or, while it plays, what leaves it.
-func (a *app) stationBanner(c *ui.Context, lib *library, st *music.Station) {
+func (a *app) stationBanner(lib *library, st *music.Station) {
 	p := a.pal
-	src, playing, _ := radioParts(a.pl.Radio())
-	on := src == lib.id && playing == st.ID
-	starting := a.radioStarting == radioName(lib.id, st)
-	title := st.Name
-	if st.Headline != "" {
-		a.section(c, st.Name)
-		title = st.Headline
-	}
-	tile := ui.LinearGradient{Angle: 135, Oklab: true, From: ui.Oklch(0.62, 0.02, 280), To: ui.Oklch(0.45, 0.02, 280)}
+	stCopy := *st
+	name := radioName(lib.id, &stCopy)
+	on := ui.NewMemo(func() bool {
+		src, playing, _ := radioParts(a.ps.radio.Get())
+		return src == lib.id && playing == stCopy.ID
+	})
+	starting := ui.NewMemo(func() bool {
+		return a.radioStarting.Get() == name
+	})
+	title := stCopy.Name
+	tile := ui.LinearGradient{Angle: 135, Oklab: true, From: s.Oklch(0.62, 0.02, 280), To: s.Oklch(0.45, 0.02, 280)}
 	primary, onPrimary := p.text, p.bg
-	if st.Icon == "heart" {
-		tile = ui.LinearGradient{Angle: 135, Oklab: true, From: ui.Oklch(0.78, 0.14, 0), To: ui.Oklch(0.6, 0.22, 15)}
-		primary, onPrimary = ui.Oklch(0.6, 0.21, 24), ui.Hex("#ffffff")
+	if stCopy.Icon == "heart" {
+		tile = ui.LinearGradient{Angle: 135, Oklab: true, From: s.Oklch(0.78, 0.14, 0), To: s.Oklch(0.6, 0.22, 15)}
+		primary, onPrimary = s.Oklch(0.6, 0.21, 24), s.Hex("#ffffff")
 	}
 	margin := float32(20)
-	if st.Headline != "" {
+	if stCopy.Headline != "" {
+		title = stCopy.Headline
 		margin = 0
 	}
-	ui.Row(c).Margin(margin, 0, 0, 0).Padding(18, 24, 18, 18).Gap(18).AlignItems(ui.Center).Radius(20).Background(p.sidebar).Children(func() {
-		ui.Box(c).Size(64, 64).Shrink(0).Radius(16).LinearGradient(tile).Center().Children(func() {
-			if st.ImageURL != "" {
-				a.coverFill(c, st.ImageURL, 200, 16)
-				return
-			}
-			ui.Icon(c, navIcon(st.Icon)).Size(30, 30).TextColor(ui.Hex("#ffffff"))
-		})
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Text(c, title).FontSize(17).FontWeight(700).SingleLine()
-			if st.Description != "" {
-				ui.Text(c, st.Description).FontSize(13).TextColor(p.muted).MaxLines(2)
-			}
-		})
-		ui.Row(c).Shrink(0).Gap(10).AlignItems(ui.Center).Children(func() {
-			if on {
-				if pillButton(c.Key("leave"), nil, Tf("Leave %s", st.Name), p.bg, p.text).Clicked() {
-					a.exitRadio()
+	ui.Column().Key("banner-" + stCopy.ID).Children(func() {
+		if stCopy.Headline != "" {
+			a.section(stCopy.Name)
+		}
+		ui.Row().Style(
+			s.Margin(margin, 0, 0, 0), s.Padding(18, 24, 18, 18), s.Gap(18),
+			s.Align(s.Center), s.Radius(20), s.Background(p.sidebar),
+		).Children(func() {
+			ui.Box().Style(
+				s.Width(64), s.Height(64), s.NoShrink(true), s.Radius(16),
+				ui.GradientFill(tile), s.Align(s.Center), s.Justify(s.Center),
+			).Children(func() {
+				if stCopy.ImageURL != "" {
+					a.coverFill(stCopy.ImageURL, 200, 16)
+					return
 				}
-			}
-			icon, label := iconPlay, T("Start Playing")
-			switch {
-			case starting:
-				icon, label = nil, T("Tuning in…")
-			case on && a.pl.Playing():
-				icon, label = nil, T("Playing")
-			case on:
-				label = T("Resume")
-			}
-			if pillButton(c.Key("play"), icon, label, primary, onPrimary).Disabled(starting).Clicked() {
-				a.playStation(lib, st)
-			}
+				ui.Icon(navIcon(stCopy.Icon)).Style(s.Width(30), s.Height(30), s.TextColor(s.Hex("#ffffff")))
+			})
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+				ui.Text(title).Style(s.FontSize(17), s.FontWeight(700), s.SingleLine(true))
+				if stCopy.Description != "" {
+					ui.Text(stCopy.Description).Style(s.FontSize(13), s.TextColor(p.muted), s.MaxLines(2))
+				}
+			})
+			ui.Row().Style(s.NoShrink(true), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Show(on, func() {
+					pillButton(nil, Tf("Leave %s", stCopy.Name), p.bg, p.text).Key("leave").OnClick(func() {
+						a.exitRadio()
+					})
+				})
+				pillButtonDyn(
+					func() *ui.SVG {
+						if starting.Get() || (on.Get() && a.ps.playing.Get()) {
+							return nil
+						}
+						return iconPlay
+					},
+					func() string {
+						switch {
+						case starting.Get():
+							return T("Tuning in…")
+						case on.Get() && a.ps.playing.Get():
+							return T("Playing")
+						case on.Get():
+							return T("Resume")
+						default:
+							return T("Start Playing")
+						}
+					},
+					primary, onPrimary,
+				).Key("play").Disabled(starting).OnClick(func() {
+					a.playStation(lib, &stCopy)
+				})
+			})
 		})
 	})
 }
 
+var (
+	radioPlayAnim  = ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true})
+	radioBackAnim  = ui.Animate(&ui.Transition{Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 500 * time.Millisecond, Bounce: 0.2}}, Pose: true})
+	radioFrontAnim = ui.Animate(&ui.Transition{Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.25}}, Pose: true})
+	radioCoverIn   = ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true, Opacity: true})
+)
+
 // radioCard shows the song the station plays, or how to start the first.
-func (a *app) radioCard(c *ui.Context, lib *library) {
+func (a *app) radioCard(lib *library) {
 	pl := a.pl
-	src, _, _ := radioParts(pl.Radio())
-	onRadio := src == lib.id
-	var tr *music.Track
-	if onRadio {
-		tr = pl.Current()
-	}
-	var art *artwork
-	if tr != nil {
-		art = a.art.get(sized(tr.Album.ImageURL, 600), true)
-	}
-	card := ui.Box(c.Key("radio-card")).Height(320).Radius(24).Background(ui.Hex("#232328")).TextColor(white).
-		Shadow(0, 18, 44, -16, a.pal.cardShade)
-	in := artIn(card, backdrop(art))
-	card.Children(func() {
-		if in < 1 {
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(24).
-				LinearGradient(ui.LinearGradient{Angle: 135, Oklab: true, From: ui.Oklch(0.42, 0.14, 20), To: ui.Oklch(0.3, 0.1, 300)})
+	radioTrack := ui.NewMemoFunc(func() *music.Track {
+		src, _, _ := radioParts(a.ps.radio.Get())
+		if src != lib.id {
+			return nil
 		}
-		artImage(c, backdrop(art), 24, in)
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(24).
-			LinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-				{Color: ui.RGBA(0, 0, 0, 0.35), At: 0},
-				{Color: ui.RGBA(0, 0, 0, 0.1), At: 1},
-			}})
-		ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Padding(36, 40).Gap(40).AlignItems(ui.Center).Children(func() {
-			a.radioCovers(c, tr)
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-				first := a.chosenStation(lib)
-				label := first.Name
-				if onRadio {
-					label = radioLabel(pl.Radio())
-				}
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconRadio).Size(14, 14).TextColor(white.Alpha(0.75))
-					ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(white.Alpha(0.75))
-				})
-				if tr == nil {
-					ui.Text(c, T("Hear something new")).FontSize(30).FontWeight(800).LetterSpacing(-0.6)
-					if first.Description != "" {
-						ui.Text(c, first.Description).FontSize(13.5).TextColor(white.Alpha(0.75)).MaxLines(2)
-					}
-					ui.Row(c).Margin(18, 0, 0, 0).Children(func() {
-						starting := a.radioStarting == radioName(lib.id, first)
-						label := T("Start Listening")
-						if starting {
-							label = T("Tuning in…")
+		return a.ps.track.Get()
+	}, func(x, y *music.Track) bool {
+		return (x == nil && y == nil) || sameTrack(x, y)
+	})
+	art := ui.NewMemo(func() *artwork {
+		tr := radioTrack.Get()
+		if tr == nil || tr.Album.ImageURL == "" {
+			return nil
+		}
+		return a.art.watch(sized(tr.Album.ImageURL, 600), true)
+	})
+	in := ui.AnimateTo(func() float32 {
+		if backdrop(art.Get()) != nil {
+			return 1
+		}
+		return 0
+	}, artFade)
+	card := ui.Box().Key("radio-card").Style(
+		s.Height(320), s.Radius(24), s.Background(s.Hex("#232328")), s.TextColor(white),
+		s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 44, Spread: -16, Color: a.pal.cardShade}),
+	)
+	card.Children(func() {
+		ui.Show(func() bool { return in.Get() < 1 }, func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Radius(24), ui.GradientFill(ui.LinearGradient{Angle: 135, Oklab: true, From: s.Oklch(0.42, 0.14, 20), To: s.Oklch(0.3, 0.1, 300)}))
+		})
+		ui.Show(func() bool { return backdrop(art.Get()) != nil }, func() {
+			ui.Image(func() ui.ImageSource { return backdrop(art.Get()) }).Fit(ui.Cover).Style(
+				s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Radius(24),
+				ui.LiveOpacity(in),
+			)
+		})
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Radius(24), ui.GradientFill(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+			{Color: s.RGBA(0, 0, 0, 0.35), At: 0},
+			{Color: s.RGBA(0, 0, 0, 0.1), At: 1},
+		}}))
+		ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Padding(36, 40), s.Gap(40), s.Align(s.Center)).Children(func() {
+			a.radioCovers(radioTrack)
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Icon(iconRadio).Style(s.Width(14), s.Height(14), s.TextColor(white.Alpha(0.75)))
+					ui.Text(func() string {
+						radio := a.ps.radio.Get()
+						src, _, label := radioParts(radio)
+						if src == lib.id {
+							return label
 						}
-						if pillButton(c.Key("start"), iconPlay, label, white, ui.Hex("#1d1d1f")).Disabled(starting).Clicked() {
-							a.playStation(lib, first)
+						return a.chosenStationAt(lib, a.stationAt.Get()).Name
+					}).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(white.Alpha(0.75)))
+				})
+				ui.DynamicOn(radioTrack.Get, func(tr *music.Track) {
+					if tr == nil {
+						ui.Text(T("Hear something new")).Style(s.FontSize(30), s.FontWeight(800), s.LetterSpacing(-0.6))
+						ui.Dynamic(func() {
+							first := a.chosenStationAt(lib, a.stationAt.Get())
+							if first.Description != "" {
+								ui.Text(first.Description).Style(s.FontSize(13.5), s.TextColor(white.Alpha(0.75)), s.MaxLines(2))
+							}
+						})
+						ui.Row().Style(s.Margin(18, 0, 0, 0)).Children(func() {
+							starting := ui.NewMemo(func() bool {
+								first := a.chosenStationAt(lib, a.stationAt.Get())
+								return a.radioStarting.Get() == radioName(lib.id, first)
+							})
+							pillButtonDyn(
+								func() *ui.SVG { return iconPlay },
+								func() string {
+									if starting.Get() {
+										return T("Tuning in…")
+									}
+									return T("Start Listening")
+								},
+								white, s.Hex("#1d1d1f"),
+							).Key("start-radio").Disabled(starting).OnClick(func() {
+								a.playStation(lib, a.chosenStationAt(lib, a.stationAt.Peek()))
+							})
+						})
+						return
+					}
+					ui.Text(tr.Name).Style(s.FontSize(30), s.FontWeight(800), s.LetterSpacing(-0.6), s.MaxLines(2), s.LineHeight(1.2))
+					ui.Dynamic(func() {
+						switch {
+						case a.ps.loading.Get():
+							ui.Text(T("Buffering…")).Style(s.FontSize(14), s.TextColor(white.Alpha(0.7)), s.SingleLine(true))
+						case a.ps.err.Get() != "":
+							ui.Text(a.ps.err.Get()).Style(s.FontSize(14), s.TextColor(white), s.SingleLine(true))
+						default:
+							a.artistLinks(tr, white.Alpha(0.7), white, true).Style(s.FontSize(14), s.SingleLine(true))
 						}
 					})
-					return
-				}
-				ui.Text(c, tr.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
-				switch {
-				case pl.Loading():
-					ui.Text(c, T("Buffering…")).FontSize(14).TextColor(white.Alpha(0.7)).SingleLine()
-				case pl.Err() != "":
-					ui.Text(c, pl.Err()).FontSize(14).TextColor(white).SingleLine()
-				default:
-					a.artistLinks(c, tr, white.Alpha(0.7), white, true).FontSize(14).SingleLine()
-				}
-				ui.Row(c).Gap(14).AlignItems(ui.Center).Margin(20, 0, 0, -8).Children(func() {
-					a.likeButton(c.Key("like"), tr, 20, white.Alpha(0.8))
-					play := ui.ButtonBase(c.Key("play")).Size(56, 56).Center().Radius(999).Background(white).TextColor(ui.Hex("#1d1d1f")).Label(T("Play/Pause"))
-					pose := ui.Pose{}
-					if play.Pressed() {
-						pose.Scale = 0.92
-					} else if play.Hovered() {
-						pose.Scale = 1.05
-					}
-					play.AnimatePose(pose, ui.Snappy)
-					play.Children(func() { playPause(c, play, pl.Playing(), 22) })
-					if play.Clicked() {
-						pl.TogglePlay()
-					}
-					if iconButton(c.Key("next"), iconNext, 20, white.Alpha(0.8), T("Next")).Clicked() {
-						pl.Next()
-					}
+					ui.Row().Style(s.Gap(14), s.Align(s.Center), s.Margin(20, 0, 0, -8)).Children(func() {
+						a.likeButton(tr, 20, white.Alpha(0.8)).Key("radio-like")
+						play := ui.ButtonBase().Key("play").Style(
+							s.Width(56), s.Height(56), s.Align(s.Center), s.Justify(s.Center),
+							s.Radius(999), s.Background(white), s.TextColor(s.Hex("#1d1d1f")),
+							s.Hover(s.Scale(1.05)),
+							s.Pressed(s.Scale(0.92)),
+							radioPlayAnim,
+						).Label(T("Play/Pause"))
+						play.Children(func() { playPause(a.ps.playing.Get, 22) })
+						play.OnClick(func() {
+							pl.TogglePlay()
+						})
+						iconButton(iconNext, 20, white.Alpha(0.8), T("Next")).Key("radio-next").OnClick(func() {
+							pl.Next()
+						})
+					})
 				})
 			})
 		})
@@ -402,37 +484,57 @@ func (a *app) radioCard(c *ui.Context, lib *library) {
 
 // radioCovers stacks the cover playing over the next one's, which peeks out
 // behind it, tilted.
-func (a *app) radioCovers(c *ui.Context, tr *music.Track) {
+func (a *app) radioCovers(radioTrack *ui.Memo[*music.Track]) {
 	const size = 232
-	ui.Box(c).Size(size+36, size).Shrink(0).Children(func() {
-		var next *music.Track
-		if tr != nil {
-			if order, at := a.pl.PlayOrder(); at >= 0 && at+1 < len(order) {
-				next = &a.pl.Queue()[order[at+1]]
+	ui.Box().Style(s.Width(size+36), s.Height(size), s.NoShrink(true)).Children(func() {
+		ui.Dynamic(func() {
+			tr := radioTrack.Get()
+			a.ps.queueRev.Get()
+			var next *music.Track
+			if tr != nil {
+				if order, at := a.pl.PlayOrder(); at >= 0 && at+1 < len(order) {
+					next = &a.pl.Queue()[order[at+1]]
+				}
 			}
-		}
-		if next != nil {
-			back := ui.Box(c.Key(next.ID)).Absolute().Top(16).Left(36).Size(size-32, size-32).Radius(14).Opacity(0.55).Background(white.Alpha(0.12)).
-				Shadow(0, 10, 24, -8, ui.RGBA(0, 0, 0, 0.4))
-			back.AnimatePose(ui.Pose{Rotate: 6, X: 14}, ui.Animation{Spring: ui.SpringOptions{Duration: 500 * time.Millisecond, Bounce: 0.2}})
-			back.Children(func() { a.coverFill(c, next.Album.ImageURL, 400, 14) })
-		}
-		front := ui.Box(c.Key("front")).Absolute().Top(0).Left(0).Size(size, size).Radius(16).
-			Background(white.Alpha(0.12)).Shadow(0, 20, 44, -10, ui.RGBA(0, 0, 0, 0.55))
-		if tr == nil {
-			front.Center().Children(func() {
-				ui.Icon(c, iconRadio).Size(64, 64).TextColor(white.Alpha(0.85))
-			})
-			return
-		}
-		scale := float32(1)
-		if !a.pl.Playing() {
-			scale = 0.94
-		}
-		front.AnimatePose(ui.Pose{Scale: scale}, ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.25}})
+			if next != nil {
+				back := ui.Box().Key(next.ID).Style(
+					s.Position(s.Absolute), s.Top(16), s.Left(36),
+					s.Width(size-32), s.Height(size-32), s.Radius(14), s.Opacity(0.55),
+					s.Background(white.Alpha(0.12)),
+					s.Shadow(s.BoxShadow{X: 0, Y: 10, Blur: 24, Spread: -8, Color: s.RGBA(0, 0, 0, 0.4)}),
+					s.Pose(s.Transform{Rotate: 6, X: 14}),
+					radioBackAnim,
+				)
+				back.Children(func() { a.coverFill(next.Album.ImageURL, 400, 14) })
+			}
+		})
+		front := ui.Box().Key("front").Style(
+			s.Position(s.Absolute), s.Top(0), s.Left(0),
+			s.Width(size), s.Height(size), s.Radius(16),
+			s.Background(white.Alpha(0.12)),
+			s.Shadow(s.BoxShadow{X: 0, Y: 20, Blur: 44, Spread: -10, Color: s.RGBA(0, 0, 0, 0.55)}),
+			s.Dynamic(func() s.Attr {
+				if radioTrack.Get() == nil || a.ps.playing.Get() {
+					return s.Scale(1)
+				}
+				return s.Scale(0.94)
+			}),
+			radioFrontAnim,
+		)
 		front.Children(func() {
-			ui.Box(c.Key(tr.ID)).Fill().Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.92}}).
-				Children(func() { a.coverFill(c, tr.Album.ImageURL, 600, 16) })
+			ui.DynamicOn(radioTrack.Get, func(tr *music.Track) {
+				if tr == nil {
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Icon(iconRadio).Style(s.Width(64), s.Height(64), s.TextColor(white.Alpha(0.85)))
+					})
+					return
+				}
+				ui.Box().Key(tr.ID).Style(
+					s.Width(s.Fill), s.Height(s.Fill),
+					s.Enter(s.Scale(0.92), s.Opacity(0)),
+					radioCoverIn,
+				).Children(func() { a.coverFill(tr.Album.ImageURL, 600, 16) })
+			})
 		})
 	})
 }
